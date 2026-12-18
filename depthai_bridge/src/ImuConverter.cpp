@@ -1,6 +1,9 @@
 
 #include "depthai_bridge/ImuConverter.hpp"
 
+#include <algorithm>
+#include <chrono>
+
 #include "depthai_bridge/depthaiUtility.hpp"
 
 namespace dai {
@@ -34,6 +37,16 @@ ImuConverter::~ImuConverter() = default;
 
 void ImuConverter::updateRosBaseTime() {
     updateBaseTime(_steadyBaseTime, _rosBaseTime, _totalNsChange);
+}
+
+bool ImuConverter::isStampedAhead(const dai::IMUPacket& packet) {
+    const auto stamp = std::max(packet.acceleroMeter.timestamp.get(), packet.gyroscope.timestamp.get());
+    const std::chrono::duration<double> lead = stamp - std::chrono::steady_clock::now();
+    if(lead <= std::chrono::seconds(1)) {
+        return false;
+    }
+    DEPTHAI_ROS_WARN_STREAM("ImuConverter", "Dropping an IMU sample stamped " << lead.count() << " s after the current time.");
+    return true;
 }
 
 void ImuConverter::fillImuMsg(ImuMsgs::Imu& msg, dai::IMUReportAccelerometer report) {
@@ -97,6 +110,9 @@ void ImuConverter::toRosMsg(std::shared_ptr<dai::IMUData> inData, std::deque<Imu
         FillImuData_LinearInterpolation(inData->packets, outImuMsgs);
     } else {
         for(int i = 0; i < inData->packets.size(); ++i) {
+            if(isStampedAhead(inData->packets[i])) {
+                continue;
+            }
             auto accel = inData->packets[i].acceleroMeter;
             auto gyro = inData->packets[i].gyroscope;
 
@@ -126,6 +142,9 @@ void ImuConverter::toRosDaiMsg(std::shared_ptr<dai::IMUData> inData, std::deque<
         FillImuData_LinearInterpolation(inData->packets, outImuMsgs);
     } else {
         for(int i = 0; i < inData->packets.size(); ++i) {
+            if(isStampedAhead(inData->packets[i])) {
+                continue;
+            }
             auto accel = inData->packets[i].acceleroMeter;
             auto gyro = inData->packets[i].gyroscope;
             auto rot = inData->packets[i].rotationVector;
