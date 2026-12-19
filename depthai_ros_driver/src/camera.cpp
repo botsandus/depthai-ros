@@ -232,6 +232,7 @@ void Camera::setupQueues() {
 
 void Camera::startDevice() {
     rclcpp::Rate r(1.0);
+    std::string lastError;
     while(rclcpp::ok() && !camRunning) {
         auto mxid = ph->getParam<std::string>("i_mx_id");
         auto ip = ph->getParam<std::string>("i_ip");
@@ -287,7 +288,10 @@ void Camera::startDevice() {
                 }
             }
         } catch(const std::runtime_error& e) {
-            RCLCPP_ERROR(get_logger(), "%s", e.what());
+            if(lastError != e.what()) {
+                lastError = e.what();
+                RCLCPP_ERROR(get_logger(), "%s", lastError.c_str());
+            }
         }
         r.sleep();
     }
