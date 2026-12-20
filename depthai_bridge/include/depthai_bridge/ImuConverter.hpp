@@ -80,6 +80,9 @@ class ImuConverter {
         static std::deque<dai::IMUReportMagneticField> magnHist;
 
         for(int i = 0; i < imuPackets.size(); ++i) {
+            if(isStampedAhead(imuPackets[i])) {
+                continue;
+            }
             if(accelHist.size() == 0) {
                 accelHist.push_back(imuPackets[i].acceleroMeter);
             } else if(accelHist.back().sequence != imuPackets[i].acceleroMeter.sequence) {
@@ -140,6 +143,9 @@ class ImuConverter {
             }
         }
     }
+
+    // Whether the accelerometer or gyroscope sample is stamped more than 1 s after the host's current time. Warns if so.
+    static bool isStampedAhead(const dai::IMUPacket& packet);
 
     uint32_t _sequenceNum;
     double _linear_accel_cov, _angular_velocity_cov, _rotation_cov, _magnetic_field_cov;

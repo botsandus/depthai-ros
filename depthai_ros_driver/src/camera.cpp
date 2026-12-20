@@ -1,7 +1,10 @@
 #include "depthai_ros_driver/camera.hpp"
 
 #include <chrono>
+#include <cstdlib>
 #include <fstream>
+#include <future>
+#include <thread>
 
 #include "depthai/device/Device.hpp"
 #include "depthai/pipeline/Pipeline.hpp"
@@ -11,6 +14,10 @@
 #include "rclcpp/utilities.hpp"
 
 namespace depthai_ros_driver {
+
+namespace {
+constexpr std::chrono::seconds stopTimeLimit{30};
+}  // namespace
 
 Camera::Camera(const rclcpp::NodeOptions& options) : rclcpp::Node("camera", options) {
     //  Since we cannot use shared_from this before the object is initialized, we need to use a timer to start the device.
@@ -112,12 +119,21 @@ void Camera::start() {
 void Camera::stop() {
     RCLCPP_INFO(get_logger(), "Stopping camera.");
     if(camRunning) {
+        // closing a camera whose connection was lost can block forever.
+        std::promise<void> closed;
+        std::thread([logger = get_logger(), closing = closed.get_future()]() {
+            if(closing.wait_for(stopTimeLimit) == std::future_status::timeout) {
+                RCLCPP_FATAL(logger, "Camera not stopped after %ld s, exiting the process.", stopTimeLimit.count());
+                std::_Exit(EXIT_FAILURE);
+            }
+        }).detach();
         for(const auto& node : daiNodes) {
             node->closeQueues();
         }
         daiNodes.clear();
         device.reset();
         pipeline.reset();
+        closed.set_value();
         camRunning = false;
     } else {
         RCLCPP_INFO(get_logger(), "Camera already stopped!");
@@ -216,6 +232,7 @@ void Camera::setupQueues() {
 
 void Camera::startDevice() {
     rclcpp::Rate r(1.0);
+    std::string lastError;
     while(rclcpp::ok() && !camRunning) {
         auto mxid = ph->getParam<std::string>("i_mx_id");
         auto ip = ph->getParam<std::string>("i_ip");
@@ -271,7 +288,10 @@ void Camera::startDevice() {
                 }
             }
         } catch(const std::runtime_error& e) {
-            RCLCPP_ERROR(get_logger(), "%s", e.what());
+            if(lastError != e.what()) {
+                lastError = e.what();
+                RCLCPP_ERROR(get_logger(), "%s", lastError.c_str());
+            }
         }
         r.sleep();
     }
